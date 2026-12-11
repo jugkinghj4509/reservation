@@ -397,7 +397,7 @@ footer{margin-top:60px;border-top:1px solid var(--line);padding:22px 0 40px;colo
         <input class="in" id="nuPw" placeholder="처음 비밀번호 (6자 이상)" autocomplete="off">
         <button type="button" class="btn primary" id="nuAdd">추가</button>
       </div>
-      <p class="hint" style="margin:8px 0 0">처음 로그인하면 본인이 비밀번호를 바꾸도록 안내됩니다. 그만둔 사람은 지우지 말고 ‘사용 중지’로 바꾸세요(예약 기록 보존).</p>
+      <p class="hint" style="margin:8px 0 0">처음 로그인하면 본인이 비밀번호를 바꾸도록 안내됩니다. 잠시 막을 때는 ‘수정 → 사용 중지’, 잘못 만든 계정은 ‘삭제’를 쓰세요. 삭제해도 지난 예약 기록의 이름은 남습니다.</p>
     </div>
     <div class="admin-grid">
       <div class="card">
@@ -811,7 +811,7 @@ function renderAdmin(fill) {
       <td>${esc(u.id)}${u.id === me.id ? ' <span class="hint">(나)</span>' : ''}</td><td>${esc(u.name)}</td>
       <td>${u.role === 'admin' ? '<span class="badge admin">관리자</span>' : '일반'}</td>
       <td>${!u.active ? '<span class="badge off">사용 중지</span>' : u.mustChange ? '<span class="badge new">첫 로그인 전</span>' : '사용 중'}</td>
-      <td style="text-align:right"><button type="button" class="btn sm" data-uedit="${esc(u.id)}">수정</button></td></tr>`).join('') + '</tbody>';
+      <td style="text-align:right;white-space:nowrap"><button type="button" class="btn sm" data-uedit="${esc(u.id)}">수정</button>${u.id === me.id ? '' : ` <button type="button" class="btn sm danger" data-udel="${esc(u.id)}">삭제</button>`}</td></tr>`).join('') + '</tbody>';
   if (fill) {
     $('#eqText').value = db.settings.equipText;
     $('#mgrText').value = db.settings.managers;
@@ -1033,12 +1033,28 @@ function openUserEdit(id) {
     if (!self) { user.role = $('input[name=ueRole]:checked', dlg).value; user.active = $('input[name=ueAct]:checked', dlg).value === '1'; }
     const pw = self ? '' : $('#uePw').value;
     if (pw && pw.length < 6) return toast('비밀번호는 6자 이상으로 정하세요.', 'error');
+    const btn = $('#ueSave'); if (btn.disabled) return;
+    btn.disabled = true;
     try {
       const d = await api('saveUser', pw ? { user, password: pw } : { user });
       users = d.users; if (self) { me.name = d.user.name; $('#userName').innerHTML = `<b>${esc(me.name)}</b> 님 <span class="badge admin">관리자</span>`; }
       dlg.close(); renderAdmin(false); toast('저장했습니다.');
     } catch (e) { showErr(e); }
+    finally { if (btn.isConnected) btn.disabled = false; }
   };
+}
+
+async function deleteUser(id) {
+  const same = users.filter(x => x.id === id), u = same[0]; if (!u) return;
+  const msg = same.length > 1
+    ? `${id} 아이디가 ${same.length}줄 중복되어 있습니다.\n사용 중인 줄 하나만 남기고 나머지를 지울까요?`
+    : `${u.name}(${id}) 계정을 삭제할까요?\n\n지난 예약 기록의 이름은 남지만, 이 아이디로는 더 이상 로그인할 수 없고 되돌릴 수 없습니다.\n잠시 막아 두기만 하려면 '수정 → 사용 중지'를 쓰세요.`;
+  if (!confirm(msg)) return;
+  try {
+    const d = await api('delUser', { id });
+    users = d.users; renderAdmin(false);
+    toast(d.kept ? `${id} 중복 줄을 정리했습니다.` : `${u.name}(${id}) 계정을 삭제했습니다.`);
+  } catch (e) { showErr(e); }
 }
 
 function exportCsv() {
@@ -1134,19 +1150,25 @@ $('#mineList').addEventListener('click', e => {
   const li = e.target.closest('li[data-id]'); if (li) openDetail(li.dataset.id);
 });
 $('#mineStir').addEventListener('click', e => { const c = e.target.closest('[data-sdel]'); if (c) delStir(c.dataset.sdel); });
-$('#userTable').addEventListener('click', e => { const b = e.target.closest('[data-uedit]'); if (b) openUserEdit(b.dataset.uedit); });
+$('#userTable').addEventListener('click', e => {
+  const d = e.target.closest('[data-udel]'); if (d) return deleteUser(d.dataset.udel);
+  const b = e.target.closest('[data-uedit]'); if (b) openUserEdit(b.dataset.uedit);
+});
 $('#nuAdd').onclick = async () => {
   const user = { id: $('#nuId').value.trim().toLowerCase(), name: $('#nuName').value.trim(), role: $('#nuRole').value };
   const pw = $('#nuPw').value;
   if (!/^[a-z0-9_-]{2,20}$/.test(user.id)) return toast('아이디는 영문 소문자·숫자 2~20자로 정하세요.', 'error');
   if (!user.name) return toast('이름을 입력하세요.', 'error');
   if (pw.length < 6) return toast('처음 비밀번호는 6자 이상으로 정하세요.', 'error');
+  const btn = $('#nuAdd'); if (btn.disabled) return;
+  btn.disabled = true; // 두 번 눌러 같은 아이디가 두 번 만들어지지 않게
   try {
     const d = await api('saveUser', { create: true, user, password: pw });
     users = d.users; renderAdmin(false);
     ['#nuId', '#nuName', '#nuPw'].forEach(s => { $(s).value = ''; });
     toast(`${user.name}(${user.id}) 계정을 만들었습니다. 아이디와 처음 비밀번호를 본인에게 알려 주세요.`);
   } catch (e) { showErr(e); }
+  finally { btn.disabled = false; }
 };
 $('#adminSave').onclick = async () => {
   const settings = { equipText: $('#eqText').value.trim(), managers: $('#mgrText').value.trim(), note: $('#noteText').value.trim() };
